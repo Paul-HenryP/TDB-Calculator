@@ -13,108 +13,174 @@ st.set_page_config(
 # --- Header & Intro ---
 st.title("Targeted Depletion Benchmark (TDB)")
 st.markdown("""
-**A Constraint-Optimization Model for Labor Cessation.**  
-Based on the research by *Paul-Henry Paltmann*.  
-*Note: All monetary outputs and inputs are in today's purchasing power (inflation-adjusted).*
+**A Constraint-Optimization Model for Labor Cessation (Deterministic v1 Baseline).**  
+Based on the research by *Paul-Henry Paltmann* (Institute of Computer Science, University of Tartu).  
+*Note: All monetary inputs and outputs are expressed in today's real purchasing power (inflation-adjusted).*
 """)
 
-# --- DISCLAIMER ---
+# --- Disclaimer ---
 st.warning("""
 **Disclaimer:** This tool is for educational and research purposes only. 
-It represents a theoretical model based on the Life-Cycle Hypothesis and does not constitute financial advice. 
-Actual investment returns are uncertain. Users should consult a qualified financial advisor before making decisions.
+It implements the constant-return deterministic baseline model (v1) and does not constitute financial advice. 
+Actual investment returns are volatile; for the stochastic log-normal model ($W_{\\text{TDB}}^*$) and historical backtests, see the companion v2 paper and GitHub repository in the sidebar.
 """)
 
 # --- Sidebar: User Inputs ---
 with st.sidebar:
-    st.markdown("[📄 **Read the Research Paper on SSRN**](https://ssrn.com/abstract=6556206)")
+    st.markdown(
+        "📄 **Research Papers & Code**\n"
+        "- [Stochastic TDB Paper (v2, SSRN 6556206)](https://dx.doi.org/10.2139/ssrn.6556206)\n"
+        "- [Deterministic Note (v1, SSRN 6260638)](https://dx.doi.org/10.2139/ssrn.6260638)\n"
+        "- [Stochastic Simulation Repo (GitHub)](https://github.com/Paul-HenryP/Targeted-Depletion-Benchmark)"
+    )
     st.divider()
-    
+
     st.header("1. Profile Parameters")
-    current_age = st.number_input("Current Age", 20, 80, 25, 
-                                  help="Your current age, marking the start of Phase 1 (Accumulation/The Grind).")
-    retirement_age = st.number_input("Target Retirement Age", current_age + 1, 100, 60, 
-                                     help="The age you plan to stop working and begin drawing down your portfolio (Start of Phase 3).")
-    death_age = st.number_input("Target Depletion Age", retirement_age + 1, 120, 100, 
-                                help="The exact age your portfolio mathematically hits €0. TDB uses this finite life horizon to prevent over-saving. To mitigate longevity risk, this is paired with the Longevity Insurance parameter below.")
+    current_age = st.number_input(
+        "Current Age", min_value=20, max_value=80, value=25,
+        help="Your current age, marking the start of Phase 1 (Accumulation)."
+    )
+    ret_min = int(current_age) + 1
+    ret_default = max(ret_min, 60)
+    retirement_age = st.number_input(
+        "Target Retirement Age", min_value=ret_min, max_value=99, value=min(ret_default, 99),
+        help="The age you plan to stop working and begin drawing down your portfolio (Start of Phase 3)."
+    )
+    death_min = int(retirement_age) + 1
+    death_default = max(death_min, 100)
+    death_age = st.number_input(
+        "Target Depletion Age", min_value=death_min, max_value=120, value=min(death_default, 120),
+        help="The target horizon over which your core retirement annuity depletes, paired with a Deferred Income Annuity (Longevity Insurance) for tail-life risk."
+    )
 
     st.header("2. Financials")
-    annual_spend = st.number_input("Annual Retirement Spend (€)", 10000, 1000000, 40000, step=1000, 
-                                   help="Your desired yearly spending in retirement, expressed in today's purchasing power (inflation-adjusted).")
-    current_portfolio = st.number_input("Current Portfolio Balance (€)", 0, 5000000, 0, step=1000, 
-                                        help="The capital you have completely invested today. The TDB model calculates the gap between this and your Coast target.")
-    current_savings_rate = st.number_input("Current Annual Savings (€)", 0, 500000, 15000, step=500, 
-                                           help="Your yearly contribution speed. Used to calculate how many 'Years of Labor' (Life Energy) you have left until you hit the exact TDB benchmark.")
+    annual_spend = st.number_input(
+        "Annual Retirement Spend (€)", min_value=10000, max_value=1000000, value=40000, step=1000,
+        help="Desired yearly spending in retirement, in today's real purchasing power."
+    )
+    current_portfolio = st.number_input(
+        "Current Portfolio Balance (€)", min_value=0, max_value=5000000, value=0, step=1000,
+        help="Capital currently invested. The model computes the time required to bridge the gap to your Coast target."
+    )
+    current_savings_rate = st.number_input(
+        "Current Annual Savings (€)", min_value=0, max_value=500000, value=15000, step=500,
+        help="Annual real savings contribution used to estimate years of labor remaining until the TDB threshold."
+    )
 
     st.header("3. Market Assumptions (Real)")
-    r_coast = st.slider("Coast Growth Rate (%)", 1.0, 12.0, 7.0, 
-                        help="Expected real (after-inflation) return during the Accumulation & Coasting phases. This usually assumes a more aggressive, equity-heavy portfolio.") / 100
-    r_retire = st.slider("Decumulation Growth Rate (%)", 1.0, 10.0, 4.0, 
-                         help="Expected real return during retirement. Usually lower (e.g., 4%) to reflect a conservative, bond-weighted portfolio designed to limit volatility.") / 100
+    r_coast = st.slider(
+        "Coast Growth Rate (%)", min_value=1.0, max_value=12.0, value=7.0,
+        help="Expected constant real return during Accumulation & Coasting."
+    ) / 100.0
+    r_retire = st.slider(
+        "Decumulation Growth Rate (%)", min_value=1.0, max_value=10.0, value=4.0,
+        help="Expected constant real return during retirement decumulation."
+    ) / 100.0
 
     st.header("4. Risk Controls")
-    safety_buffer = st.slider("Safety Buffer (λ)", 1.0, 1.5, 1.1, 
-                              help="A mathematical multiplier (e.g., 1.10 = 10% extra capital) that acts as a structural defense against Sequence of Returns Risk (SRR). It buffers the portfolio so an early market crash doesn't ruin the depletion plan.")
-    longevity_insurance = st.number_input("Longevity Insurance (€)", 0, 200000, 50000, 
-                                          help="The estimated cost of a Deferred Income Annuity (DIA) purchased at retirement. It pays out only if you live PAST your Target Depletion Age, acting as a tail-risk hedge so you can safely aim for a zero terminal wealth without fear of starvation.")
+    safety_buffer = st.slider(
+        "Safety Buffer (λ)", min_value=1.0, max_value=1.5, value=1.1,
+        help="Multiplier (e.g., 1.10 = 10% buffer) added to the retirement annuity against adverse return sequences."
+    )
+    longevity_insurance = st.number_input(
+        "Longevity Insurance (€)", min_value=0, max_value=200000, value=50000, step=1000,
+        help="Lump-sum cost of a Deferred Income Annuity purchased at retirement to cover living beyond Target Depletion Age."
+    )
 
 # --- Core Logic ---
-
 n_years_retirement = death_age - retirement_age
-annuity_factor = (1 - (1 + r_retire) ** -n_years_retirement) / r_retire
+annuity_factor = (1.0 - (1.0 + r_retire) ** (-n_years_retirement)) / r_retire
 w_ret_needed = (annual_spend * annuity_factor * safety_buffer) + longevity_insurance
 
 years_to_coast = retirement_age - current_age
-w_tdb_today = w_ret_needed / ((1 + r_coast) ** years_to_coast)
+w_tdb_today = w_ret_needed / ((1.0 + r_coast) ** years_to_coast)
 
 w_trad_ret = annual_spend / 0.04
-w_trad_today = w_trad_ret / ((1 + r_coast) ** years_to_coast)
+w_trad_today = w_trad_ret / ((1.0 + r_coast) ** years_to_coast)
 
-def calc_years_to_target(target_today, current_bal, savings_rate, r):
+
+def calc_years_to_target(target_today: float, current_bal: float, savings_rate: float, r: float) -> float:
+    """Exact years needed to intercept a target compounding at rate r."""
     gap = target_today - current_bal
     if gap <= 0:
         return 0.0
-    if savings_rate == 0 or (gap * r / savings_rate) >= 1:
-        return np.inf 
-    return -np.log(1 - (gap * r / savings_rate)) / np.log(1 + r)
+    if savings_rate <= 0 or (gap * r / savings_rate) >= 1.0:
+        return np.inf
+    return float(-np.log(1.0 - (gap * r / savings_rate)) / np.log(1.0 + r))
+
 
 years_to_tdb = calc_years_to_target(w_tdb_today, current_portfolio, current_savings_rate, r_coast)
 years_to_trad = calc_years_to_target(w_trad_today, current_portfolio, current_savings_rate, r_coast)
 
-life_energy_saved = 0.0
+tdb_reachable = years_to_tdb <= years_to_coast
+trad_reachable = years_to_trad <= years_to_coast
+
+life_energy_value = "0.0 Years"
 time_context_msg = ""
 
 if current_savings_rate == 0:
-    time_context_msg = "Input an annual savings rate > €0 to calculate time."
-elif years_to_tdb == np.inf:
-    time_context_msg = "Your savings rate is too low to catch up to the compounding target curve."
-elif w_tdb_today >= w_trad_today:
-    time_context_msg = "Your TDB constraints are so defensive it costs more than the traditional 4% rule."
-else:
-    life_energy_saved = max(0.0, years_to_trad - years_to_tdb)
-    if 0 < life_energy_saved < 3.0:
-        time_context_msg = "A very long retirement horizon combined with high safety buffers makes TDB converge mathematically with the 4% rule."
+    if current_portfolio >= w_tdb_today:
+        time_context_msg = "You have already reached the TDB Coast threshold today."
     else:
-        time_context_msg = "Years of labor you don't need to do."
+        time_context_msg = "Input an annual savings rate > €0 to calculate time to target."
+elif not tdb_reachable:
+    time_context_msg = "Your current savings rate cannot reach the TDB Coast target before retirement age."
+elif w_tdb_today >= w_trad_today:
+    time_context_msg = "Your TDB parameters are so conservative that they exceed the traditional 4% rule target."
+elif not trad_reachable:
+    saved_min = max(0.0, years_to_coast - years_to_tdb)
+    life_energy_value = f"{saved_min:.1f}+ Years"
+    time_context_msg = (
+        f"You reach TDB in {years_to_tdb:.1f} yrs, whereas the 4% rule target is unreachable before age {retirement_age} at this savings rate."
+    )
+else:
+    saved_yrs = max(0.0, years_to_trad - years_to_tdb)
+    life_energy_value = f"{saved_yrs:.1f} Years"
+    if 0 < saved_yrs < 3.0:
+        time_context_msg = "A long retirement horizon plus safety buffers causes TDB to converge closely with the 4% rule."
+    else:
+        time_context_msg = "Years of mandatory savings labor avoided compared to the 4% rule."
 
-age_tdb_hit = min(retirement_age, current_age + int(np.ceil(years_to_tdb)) if years_to_tdb != np.inf else retirement_age)
-age_trad_hit = min(retirement_age, current_age + int(np.ceil(years_to_trad)) if years_to_trad != np.inf else retirement_age)
+age_tdb_hit = min(retirement_age, current_age + int(np.ceil(years_to_tdb))) if tdb_reachable else retirement_age
+age_trad_hit = min(retirement_age, current_age + int(np.ceil(years_to_trad))) if trad_reachable else retirement_age
 
 # --- Metrics Display ---
 st.divider()
 col1, col2, col3 = st.columns(3)
 
 with col1:
-    st.metric(label="Your TDB Baseline (Today)", value=f"€{w_tdb_today:,.0f}", delta=f"{years_to_tdb:.1f} Yrs to Goal" if years_to_tdb != np.inf else "Unreachable", delta_color="off")
-    st.caption("Capital needed **today** to Coast + Die with Zero.")
+    tdb_delta = (
+        f"{years_to_tdb:.1f} Yrs to Goal" if tdb_reachable
+        else f"Unreachable before age {retirement_age}"
+    )
+    st.metric(
+        label="Your TDB Baseline (Today)",
+        value=f"€{w_tdb_today:,.0f}",
+        delta=tdb_delta,
+        delta_color="off"
+    )
+    st.caption("Capital needed **today** to Coast + fund finite retirement & DIA.")
 
 with col2:
-    st.metric(label="Traditional Baseline (Today)", value=f"€{w_trad_today:,.0f}", delta=f"+€{w_trad_today - w_tdb_today:,.0f} (Extra Cost)", delta_color="inverse")
-    st.caption("Capital needed today for 4% Rule (Perpetuity).")
+    diff_today = w_trad_today - w_tdb_today
+    if diff_today >= 0:
+        trad_delta = f"+€{diff_today:,.0f} (Extra Cost)"
+        trad_delta_color = "inverse"
+    else:
+        trad_delta = f"-€{abs(diff_today):,.0f} (Lower than TDB)"
+        trad_delta_color = "normal"
+
+    st.metric(
+        label="Traditional Baseline (Today)",
+        value=f"€{w_trad_today:,.0f}",
+        delta=trad_delta,
+        delta_color=trad_delta_color
+    )
+    st.caption("Capital needed today for 4% Rule (25x spending).")
 
 with col3:
-    st.metric(label="Life Energy Saved", value=f"{life_energy_saved:.1f} Years")
-    st.caption(f"**Note:** {time_context_msg}" if "converge" in time_context_msg or "0" in time_context_msg or "too low" in time_context_msg else time_context_msg)
+    st.metric(label="Life Energy Saved", value=life_energy_value)
+    st.caption(time_context_msg)
 
 st.divider()
 
@@ -122,44 +188,47 @@ colA, colB = st.columns(2)
 with colA:
     with st.expander("⏱️ What are the 3 Lifecycle Phases?"):
         st.write("""
-        1. **Phase 1: Accumulation (The Grind).** You work and save aggressively. You stop *the moment* you cross the target curve.
-        2. **Phase 2: Coasting (The Growth).** You stop saving for retirement and spend 100% of your earnings on current lifestyle while your portfolio grows through compound interest.
-        3. **Phase 3: Decumulation (Die With Zero).** You retire and begin withdrawing funds. The math is optimized to slowly deplete the account towards zero at your target age.
+1. **Phase 1: Accumulation.** You actively save until your portfolio intercepts the compounding Coast target curve.
+2. **Phase 2: Coasting.** You stop adding new retirement savings and let existing capital compound until retirement.
+3. **Phase 3: Decumulation.** At retirement, the Longevity Insurance premium (DIA) is paid upfront, and the remaining capital funds consumption until Target Depletion Age (any residual at the end reflects the unused safety buffer $\\lambda$ under constant returns).
         """)
 with colB:
     with st.expander("ℹ️ What is the traditional 4% Rule?"):
         st.write("""
-        The **4% Rule** (Bengen, 1994) assumes you accumulate **25 times your annual expenses** so you can withdraw funds in perpetuity without running out.
-        Because it optimizes for infinite wealth preservation, the TDB model demonstrates it forces individuals to over-save and work unnecessarily long.
+The **4% Rule** (Bengen, 1994) targets **25x annual expenses** to sustain withdrawals across severe historical sequences. When evaluated deterministically at a 4% real return, this behaves like a perpetuity that preserves principal indefinitely rather than depleting capital over a finite horizon.
         """)
 
 # --- Simulation for Charting ---
 ages = list(range(current_age, death_age + 1))
-tdb_path, trad_path, oversaver_path = [], [],[]
-bal_tdb = bal_trad = bal_oversaver = current_portfolio
+tdb_path, trad_path, oversaver_path = [], [], []
+bal_tdb = bal_trad = bal_oversaver = float(current_portfolio)
 
 for age in ages:
+    # Deduct DIA purchase upfront upon entering retirement for TDB strategy
+    if age == retirement_age and longevity_insurance > 0:
+        bal_tdb = max(0.0, bal_tdb - longevity_insurance)
+
     tdb_path.append(bal_tdb)
     trad_path.append(bal_trad)
     oversaver_path.append(bal_oversaver)
-    
-    years_left_to_retire = max(0, retirement_age - age)
-    target_tdb_now = w_ret_needed / ((1 + r_coast) ** years_left_to_retire)
-    target_trad_now = w_trad_ret / ((1 + r_coast) ** years_left_to_retire)
+
+    years_left = max(0, retirement_age - age)
+    target_tdb_now = w_ret_needed / ((1.0 + r_coast) ** years_left)
+    target_trad_now = w_trad_ret / ((1.0 + r_coast) ** years_left)
 
     if age < retirement_age:
-        bal_tdb = bal_tdb * (1 + r_coast) if bal_tdb >= target_tdb_now else (bal_tdb * (1 + r_coast)) + current_savings_rate
-        bal_trad = bal_trad * (1 + r_coast) if bal_trad >= target_trad_now else (bal_trad * (1 + r_coast)) + current_savings_rate
-        bal_oversaver = (bal_oversaver * (1 + r_coast)) + current_savings_rate
+        bal_tdb = bal_tdb * (1.0 + r_coast) if bal_tdb >= target_tdb_now else (bal_tdb * (1.0 + r_coast)) + current_savings_rate
+        bal_trad = bal_trad * (1.0 + r_coast) if bal_trad >= target_trad_now else (bal_trad * (1.0 + r_coast)) + current_savings_rate
+        bal_oversaver = (bal_oversaver * (1.0 + r_coast)) + current_savings_rate
     else:
-        bal_tdb = (bal_tdb * (1 + r_retire)) - annual_spend
-        bal_trad = (bal_trad * (1 + r_retire)) - annual_spend
-        bal_oversaver = (bal_oversaver * (1 + r_retire)) - annual_spend
+        bal_tdb = (bal_tdb * (1.0 + r_retire)) - annual_spend
+        bal_trad = (bal_trad * (1.0 + r_retire)) - annual_spend
+        bal_oversaver = (bal_oversaver * (1.0 + r_retire)) - annual_spend
 
 chart_df = pd.DataFrame({
     "Age": ages,
     "TDB Strategy (Optimal)": tdb_path,
-    "Traditional Strategy (Perpetuity)": trad_path,
+    "Traditional Strategy (4% Rule)": trad_path,
     "Continued Saving (Overshoot)": oversaver_path
 })
 
@@ -168,40 +237,54 @@ st.subheader("Simulated Lifecycle Trajectory from Today")
 
 fig = go.Figure()
 
-fig.add_trace(go.Scatter(x=chart_df["Age"], y=chart_df["TDB Strategy (Optimal)"], 
-                         mode='lines', name='TDB Strategy (Optimal)', line=dict(color='#1f77b4', width=3)))
-fig.add_trace(go.Scatter(x=chart_df["Age"], y=chart_df["Continued Saving (Overshoot)"], 
-                         mode='lines', name='Continued Saving (Overshoot)', line=dict(color='#2ca02c', width=3, dash='dot')))
-fig.add_trace(go.Scatter(x=chart_df["Age"], y=chart_df["Traditional Strategy (Perpetuity)"], 
-                         mode='lines', name='Traditional Strategy (Perpetuity)', line=dict(color='#d62728', width=3)))
+fig.add_trace(go.Scatter(
+    x=chart_df["Age"], y=chart_df["TDB Strategy (Optimal)"],
+    mode="lines", name="TDB Strategy (Optimal)", line=dict(color="#1f77b4", width=3)
+))
+fig.add_trace(go.Scatter(
+    x=chart_df["Age"], y=chart_df["Continued Saving (Overshoot)"],
+    mode="lines", name="Continued Saving (Overshoot)", line=dict(color="#2ca02c", width=3, dash="dot")
+))
+fig.add_trace(go.Scatter(
+    x=chart_df["Age"], y=chart_df["Traditional Strategy (4% Rule)"],
+    mode="lines", name="Traditional Strategy (4% Rule)", line=dict(color="#d62728", width=3)
+))
 
-fig.add_trace(go.Scatter(x=[None], y=[None], mode='lines', name='TDB Goal Reached (Stop Saving)', 
-                         line=dict(color='#1f77b4', width=2, dash='dash')))
+if tdb_reachable and age_tdb_hit < retirement_age:
+    fig.add_trace(go.Scatter(
+        x=[None], y=[None], mode="lines", name="TDB Goal Reached (Stop Saving)",
+        line=dict(color="#1f77b4", width=2, dash="dash")
+    ))
+    fig.add_vline(x=age_tdb_hit, line_width=2, line_dash="dash", line_color="#1f77b4")
 
-if age_trad_hit < retirement_age and age_trad_hit != age_tdb_hit:
-    fig.add_trace(go.Scatter(x=[None], y=[None], mode='lines', name='4% Rule Goal Reached', 
-                             line=dict(color='#d62728', width=2, dash='dash')))
+if trad_reachable and age_trad_hit < retirement_age and age_trad_hit != age_tdb_hit:
+    fig.add_trace(go.Scatter(
+        x=[None], y=[None], mode="lines", name="4% Rule Goal Reached",
+        line=dict(color="#d62728", width=2, dash="dash")
+    ))
+    fig.add_vline(x=age_trad_hit, line_width=2, line_dash="dash", line_color="#d62728")
 
-fig.add_vrect(x0=current_age, x1=age_tdb_hit, 
-              fillcolor="lightgreen", opacity=0.15, layer="below", line_width=0,
-              annotation_text="Phase 1: Accumulation", annotation_position="top left",
-              annotation_font_size=13, annotation_font_color="green")
+fig.add_vrect(
+    x0=current_age, x1=age_tdb_hit,
+    fillcolor="lightgreen", opacity=0.15, layer="below", line_width=0,
+    annotation_text="Phase 1: Accumulation", annotation_position="top left",
+    annotation_font_size=12, annotation_font_color="green"
+)
 
 if age_tdb_hit < retirement_age:
-    fig.add_vrect(x0=age_tdb_hit, x1=retirement_age, 
-                  fillcolor="lightblue", opacity=0.15, layer="below", line_width=0,
-                  annotation_text="Phase 2: Coasting", annotation_position="top left",
-                  annotation_font_size=13, annotation_font_color="blue")
+    fig.add_vrect(
+        x0=age_tdb_hit, x1=retirement_age,
+        fillcolor="lightblue", opacity=0.15, layer="below", line_width=0,
+        annotation_text="Phase 2: Coasting", annotation_position="top left",
+        annotation_font_size=12, annotation_font_color="blue"
+    )
 
-fig.add_vrect(x0=retirement_age, x1=death_age, 
-              fillcolor="lightcoral", opacity=0.15, layer="below", line_width=0,
-              annotation_text="Phase 3: Decumulation", annotation_position="top right",
-              annotation_font_size=13, annotation_font_color="red")
-
-fig.add_vline(x=age_tdb_hit, line_width=2, line_dash="dash", line_color="#1f77b4")
-
-if age_trad_hit < retirement_age and age_trad_hit != age_tdb_hit:
-    fig.add_vline(x=age_trad_hit, line_width=2, line_dash="dash", line_color="#d62728")
+fig.add_vrect(
+    x0=retirement_age, x1=death_age,
+    fillcolor="lightcoral", opacity=0.15, layer="below", line_width=0,
+    annotation_text="Phase 3: Decumulation", annotation_position="top right",
+    annotation_font_size=12, annotation_font_color="red"
+)
 
 fig.update_layout(
     xaxis_title="Age",
@@ -209,43 +292,39 @@ fig.update_layout(
     hovermode="x unified",
     legend=dict(
         orientation="h",
-        yanchor="bottom", y=1.05,
+        yanchor="bottom", y=1.06,
         xanchor="center", x=0.5
     ),
-    margin=dict(l=0, r=0, t=50, b=0)
+    margin=dict(l=0, r=0, t=70, b=0)
 )
 
 st.plotly_chart(fig, use_container_width=True)
 
 with st.expander("📝 How to interpret this chart"):
     st.write("""
-    1. **Blue Line (TDB Strategy):** You actively save money in the green zone. The moment you hit the target (dashed blue line), you stop saving, coast to retirement, and safely deplete towards zero.
-    2. **Red Line (Traditional):** The traditional 4% rule forces you to save for significantly longer (dashed red line). You hit retirement with a massive surplus that never gets spent.
-    3. **Green Dotted Line (Continued Saving):** This shows what happens if you never transition to Phase 2 and keep mindlessly saving until retirement. The gap between the Green and Blue lines represents wasted labor.
+1. **Blue Line (TDB Strategy):** You save in the green zone until hitting the dashed blue line, coast to retirement, purchase the Longevity Insurance annuity upfront at retirement (visible as the small step down), and draw down over retirement. Any leftover balance at depletion age represents the unused safety buffer ($\\lambda > 1$) under constant returns.
+2. **Red Line (Traditional 4% Rule):** Requires saving longer (dashed red line) to preserve principal indefinitely at a 4% return.
+3. **Green Dotted Line (Continued Saving):** Shows the capital overshoot from continuing to save all the way to retirement instead of entering Phase 2.
     """)
 
 st.divider()
 
 with st.expander("💡 Why does TDB only save me 1-2 years? (The TDB 'Sweet Spot')"):
     st.markdown("""
-    If you are in your 20s and planning an early retirement, you might notice the "Life Energy Saved" is only 1 or 2 years. Did the math fail? No! 
-    
-    You have discovered a fundamental mathematical truth about compound interest. Here is why it happens, and who TDB actually helps the most.
-    
-    ### 1. The Annuity Trap (Too long in retirement)
-    If you retire at 40 and plan to live to 100, your portfolio has to last **60 years**. In finance, the cost of a 60-year annuity is mathematically almost identical to the cost of a perpetuity (an account that lasts forever). Because the timelines are so long, the TDB Target simply converges with the Traditional 4% Rule.
-    
-    ### 2. The Discount Trap (Too much time to compound)
-    Even if the Traditional method requires €300,000 more than TDB at age 65, if you are 25 today, that €300,000 gap is heavily discounted by 40 years of 7% compound growth. The actual difference *today* between the two targets might only be €15,000. If you are saving €15,000 a year, you bridge that gap with just 1 year of extra work.
-    
-    ### The TDB Sweet Spot
-    This model is not a cheat code for 25-year-olds to retire at 30. **TDB is a mathematical exit strategy for mid-career professionals (age 40-55) looking to escape the "One More Year" syndrome.** 
-    
-    **Example: The 45-Year-Old Manager**
-    * **Profile:** Age 45, Retire at 65, Die at 95. Target Spend: €40k/yr. Current Savings Rate: €10k/yr.
-    * **TDB Target Today:** ~€196,000
-    * **Traditional Target Today:** ~€258,000
-    * **Life Energy Saved: 19+ Years!**
-    
-    For this 45-year-old, trying to reach the Traditional €258k target on a €10k savings rate is a punishing 20-year grind because the goal keeps compounding away from them. TDB proves mathematically that if they have €196k today, they can quit their stressful job, take a low-stress "Coast" job to just cover their daily bills, and effectively reclaim nearly two decades of their life!
+If you are in your 20s and planning an early retirement, you might notice "Life Energy Saved" is only 1–2 years. The math did not fail—two compounding mechanics drive this result:
+
+### 1. The Annuity Trap (Very Long Retirement)
+If you retire at 40 and plan to live to 100, your portfolio must fund **60 years** of withdrawals. At a 4% real return, a 60-year annuity factor (22.62x) is close to a perpetuity (25.00x). Once you add a safety buffer ($\\lambda = 1.10$) and longevity insurance, TDB converges toward the 4% rule.
+
+### 2. The Discount Trap (Long Coasting Horizon)
+Even a €190,000 gap at age 65 shrinks dramatically when discounted back 35–40 years at 7% real growth, requiring only about one extra year of saving to bridge today.
+
+### The TDB Sweet Spot: Mid-Career Professionals
+TDB has its largest practical impact for mid-career savers (ages 40–55) with a shorter Coasting window and standard 25–30 year retirement horizon.
+
+**Verifiable Example (Try These Exact Inputs in the Sidebar):**
+- **Profile:** Age 45, Retire at 65, Deplete at 95 | Spend: €40,000/yr | Current Portfolio: €150,000 | Annual Savings: €10,000/yr (default 7% / 4%, $\\lambda = 1.10$, Insurance €50,000).
+- **TDB Baseline Today:** €209,539 (reached in **8.0 years**, at age 53).
+- **Traditional 4% Baseline Today:** €258,419 (**unreachable before age 65** at €10,000/yr—would require 21.0 years).
+- **Life Energy Saved:** **12.0+ Years** of mandatory retirement saving avoided.
     """)
